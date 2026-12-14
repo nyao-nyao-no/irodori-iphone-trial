@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/build-unsigned-ipa.yml"
+      - "patches/**"
   workflow_dispatch:
 
 permissions:
@@ -15,6 +16,11 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
+      - name: Check out trial patches
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       - name: Check out upstream source only (fixed release, no model)
         uses: actions/checkout@v4
         with:
@@ -22,6 +28,15 @@ jobs:
           ref: v0.3.1
           path: upstream
           persist-credentials: false
+
+      - name: Apply recording and keyboard improvements
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -C upstream apply --check ../patches/irodori-v5-recording.patch
+          git -C upstream apply ../patches/irodori-v5-recording.patch
+          git -C upstream diff --check
+          git -C upstream diff --stat
 
       - name: Select and report Xcode
         shell: bash
@@ -62,15 +77,15 @@ jobs:
           rm -rf "$RUNNER_TEMP/package" dist
           mkdir -p "$RUNNER_TEMP/package/Payload" dist
           cp -R "$APP" "$RUNNER_TEMP/package/Payload/"
-          (cd "$RUNNER_TEMP/package" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/dist/IrodoriV5Trial-v0.3.1-unsigned.ipa" Payload)
-          (cd dist && shasum -a 256 IrodoriV5Trial-v0.3.1-unsigned.ipa > IrodoriV5Trial-v0.3.1-unsigned.ipa.sha256)
+          (cd "$RUNNER_TEMP/package" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/dist/IrodoriV5Trial-v0.3.1-recording-unsigned.ipa" Payload)
+          (cd dist && shasum -a 256 IrodoriV5Trial-v0.3.1-recording-unsigned.ipa > IrodoriV5Trial-v0.3.1-recording-unsigned.ipa.sha256)
           ls -lh dist
-          cat dist/IrodoriV5Trial-v0.3.1-unsigned.ipa.sha256
+          cat dist/IrodoriV5Trial-v0.3.1-recording-unsigned.ipa.sha256
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: IrodoriV5Trial-v0.3.1-unsigned
+          name: IrodoriV5Trial-v0.3.1-recording-unsigned
           path: dist/
           if-no-files-found: error
           retention-days: 14
