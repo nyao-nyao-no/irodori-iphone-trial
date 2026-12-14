@@ -1,0 +1,76 @@
+name: Build unsigned Irodori V5 Trial IPA
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-unsigned-ipa.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - name: Check out upstream source only (fixed release, no model)
+        uses: actions/checkout@v4
+        with:
+          repository: Corvelis/irodori-tts-coreml
+          ref: v0.3.1
+          path: upstream
+          persist-credentials: false
+
+      - name: Select and report Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app
+          fi
+          xcodebuild -version
+          swift --version
+          git -C upstream rev-parse HEAD
+
+      - name: Build unsigned device app
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project upstream/Examples/IrodoriV5Trial.xcodeproj \
+            -scheme IrodoriV5Trial \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            DEVELOPMENT_TEAM='' \
+            ONLY_ACTIVE_ARCH=NO \
+            ARCHS=arm64 \
+            build
+
+      - name: Package unsigned IPA and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/IrodoriV5Trial.app"
+          test -d "$APP"
+          rm -rf "$RUNNER_TEMP/package" dist
+          mkdir -p "$RUNNER_TEMP/package/Payload" dist
+          cp -R "$APP" "$RUNNER_TEMP/package/Payload/"
+          (cd "$RUNNER_TEMP/package" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/dist/IrodoriV5Trial-v0.3.1-unsigned.ipa" Payload)
+          (cd dist && shasum -a 256 IrodoriV5Trial-v0.3.1-unsigned.ipa > IrodoriV5Trial-v0.3.1-unsigned.ipa.sha256)
+          ls -lh dist
+          cat dist/IrodoriV5Trial-v0.3.1-unsigned.ipa.sha256
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IrodoriV5Trial-v0.3.1-unsigned
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
