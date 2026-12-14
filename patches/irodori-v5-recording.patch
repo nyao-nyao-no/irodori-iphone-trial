@@ -1,0 +1,382 @@
+diff --git a/Examples/IrodoriV5Trial/Info-iOS.plist b/Examples/IrodoriV5Trial/Info-iOS.plist
+index 9c6dc17..13a3409 100644
+--- a/Examples/IrodoriV5Trial/Info-iOS.plist
++++ b/Examples/IrodoriV5Trial/Info-iOS.plist
+@@ -6,5 +6,7 @@
+     <true/>
+     <key>LSSupportsOpeningDocumentsInPlace</key>
+     <true/>
++    <key>NSMicrophoneUsageDescription</key>
++    <string>自分の声を端末内で録音し、参照音声として使うためにマイクを使用します。</string>
+ </dict>
+ </plist>
+diff --git a/Examples/IrodoriV5Trial/TrialTagEditor.swift b/Examples/IrodoriV5Trial/TrialTagEditor.swift
+index e000e1f..c6ec994 100644
+--- a/Examples/IrodoriV5Trial/TrialTagEditor.swift
++++ b/Examples/IrodoriV5Trial/TrialTagEditor.swift
+@@ -43,7 +43,7 @@ struct TrialTagEditor: View {
+                 }
+             }
+             TextEditor(text: $text, selection: $selection)
+-                .frame(height: edit.canClear ? 94 : 74)
++                .frame(height: edit.canClear ? 200 : 180)
+                 .scrollContentBackground(.hidden)
+                 .padding(6)
+                 .background(background, in: RoundedRectangle(cornerRadius: 10))
+@@ -81,14 +81,19 @@ struct TrialTagEditor: View {
+                     }
+                 } label: {
+                     Label("タグを選ぶ", systemImage: "tag")
++                        .lineLimit(1)
++                        .frame(maxWidth: .infinity, minHeight: 36)
+                 }
+-                .fixedSize()
+                 Button { apply(.scope(.whisper)) } label: {
+                     Label("ささやき", systemImage: edit.encloses(.whisper) ? "checkmark.circle.fill" : "ear")
++                        .lineLimit(1)
++                        .frame(maxWidth: .infinity, minHeight: 36)
+                 }
+                 .accessibilityLabel("ささやき（whisper）")
+             }
+             .buttonStyle(.bordered)
++            .controlSize(.regular)
++            .frame(height: 42)
+             .font(.subheadline)
+             if let warning {
+                 Text(warning).font(.footnote).foregroundStyle(.red)
+diff --git a/Examples/IrodoriV5Trial/TrialView.swift b/Examples/IrodoriV5Trial/TrialView.swift
+index c64c516..bd99613 100644
+--- a/Examples/IrodoriV5Trial/TrialView.swift
++++ b/Examples/IrodoriV5Trial/TrialView.swift
+@@ -1,4 +1,5 @@
+ import IrodoriTTSV5
++import AVFoundation
+ import Combine
+ import SwiftUI
+ import UniformTypeIdentifiers
+@@ -22,6 +23,7 @@ struct TrialView: View {
+     @State private var page = Page.synthesis
+     @State private var importing = false
+     @State private var building = false
++    @State private var recordingVoice = false
+     @State private var pendingDeletion: IrodoriV5Reference?
+     @State private var showingDeletion = false
+     @Environment(\.scenePhase) private var scenePhase
+@@ -58,7 +60,12 @@ struct TrialView: View {
+         .sheet(isPresented: $building, onDismiss: model.clearCandidate) {
+             ReferenceBuilder(model: model, initialStyle: model.style, initialSeed: model.seed)
+         }
+-        .alert(item: Binding(get: { building ? nil : model.alert }, set: { model.alert = $0 })) { message in
++        #if os(iOS)
++        .sheet(isPresented: $recordingVoice) {
++            ReferenceRecorder(model: model) { page = .synthesis }
++        }
++        #endif
++        .alert(item: Binding(get: { (building || recordingVoice) ? nil : model.alert }, set: { model.alert = $0 })) { message in
+             trialAlert(message)
+         }
+         .confirmationDialog("参照音声を削除しますか？", isPresented: $showingDeletion, titleVisibility: .visible,
+@@ -183,6 +190,7 @@ struct TrialView: View {
+         .scrollDismissesKeyboard(.interactively)
+         #endif
+         .background(canvas)
++        .keyboardDoneToolbar()
+         .navigationTitle("Irodori V5")
+     }
+ 
+@@ -238,11 +246,21 @@ struct TrialView: View {
+ 
+     private var references: some View {
+         List {
+-            Section {
++            #if os(iOS)
++            Section("自分の声") {
++                Button { recordingVoice = true } label: {
++                    Label("文章を読んでその場で録音する", systemImage: "mic.circle.fill")
++                }
++            } footer: {
++                Text("読み上げ用の文章を表示します。録音はこの端末の中だけに保存されます。")
++            }
++            .disabled(!model.ready || model.busy)
++            #endif
++            Section("ほかの方法") {
+                 Button { importing = true } label: { Label("ファイルから追加", systemImage: "folder.badge.plus") }
+-                Button { building = true } label: { Label("seedと指示から作る", systemImage: "waveform.badge.plus") }
++                Button { building = true } label: { Label("参照なしで声候補を生成", systemImage: "waveform.badge.plus") }
+             } footer: {
+-                Text("WAV、M4A、MP3 などを登録できます。30秒を超える音声は先頭30秒を使います。")
++                Text("ファイルはWAV、M4A、MP3などを登録できます。声候補の生成は録音ではありません。30秒を超える音声は先頭30秒を使います。")
+             }
+             .disabled(!model.ready || model.busy)
+             Section {
+@@ -326,7 +344,7 @@ private struct ReferenceBuilder: View {
+                     TextField("参照の話し方（任意）", text: $style, axis: .vertical).lineLimit(1...3)
+                     SeedField(seed: $seed)
+                 } footer: {
+-                    Text("参照なしで候補を生成します。話し方の指示とseedを変えながら試聴できます。")
++                    Text("これは録音ではなく、参照なしで新しい声候補を生成する画面です。話し方の指示とseedを変えながら試聴できます。登録されるのは先頭30秒までです。")
+                 }
+                 .disabled(model.busy)
+                 Button { model.createCandidate(text: text, style: style, seed: seed) } label: {
+@@ -349,10 +367,14 @@ private struct ReferenceBuilder: View {
+             #if os(macOS)
+             .formStyle(.grouped)
+             #endif
+-            .navigationTitle("参照音声を作る")
++            .navigationTitle("声候補を生成")
+             #if os(iOS)
+             .navigationBarTitleDisplayMode(.inline)
+             #endif
++            #if os(iOS)
++            .scrollDismissesKeyboard(.interactively)
++            #endif
++            .keyboardDoneToolbar()
+             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() }.disabled(model.busy) } }
+         }
+         #if os(macOS)
+@@ -492,3 +514,215 @@ private func memoryLabel(_ bytes: UInt64?) -> String {
+     let mib = Double(bytes) / 1_048_576
+     return mib >= 1024 ? String(format: "%.2f GiB", mib / 1024) : String(format: "%.0f MiB", mib)
+ }
++
++
++private extension View {
++    @ViewBuilder
++    func keyboardDoneToolbar() -> some View {
++        #if os(iOS)
++        toolbar {
++            ToolbarItemGroup(placement: .keyboard) {
++                Spacer()
++                Button("完了") {
++                    UIApplication.shared.sendAction(
++                        #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
++                }
++                .font(.body.weight(.semibold))
++            }
++        }
++        #else
++        self
++        #endif
++    }
++}
++
++#if os(iOS)
++@MainActor
++private final class VoiceRecorder: ObservableObject {
++    @Published private(set) var isRecording = false
++    @Published private(set) var elapsed: TimeInterval = 0
++    @Published private(set) var recordedURL: URL?
++    @Published var errorMessage: String?
++
++    private var recorder: AVAudioRecorder?
++    private var timerTask: Task<Void, Never>?
++    private let url = FileManager.default.temporaryDirectory.appendingPathComponent("自分の声.wav")
++
++    func start() async {
++        errorMessage = nil
++        recordedURL = nil
++        elapsed = 0
++        guard await AVAudioApplication.requestRecordPermission() else {
++            errorMessage = "マイクの使用が許可されていません。設定アプリでこのアプリのマイクを許可してください。"
++            return
++        }
++        do {
++            let session = AVAudioSession.sharedInstance()
++            try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker])
++            try session.setActive(true)
++            try? FileManager.default.removeItem(at: url)
++            let settings: [String: Any] = [
++                AVFormatIDKey: Int(kAudioFormatLinearPCM),
++                AVSampleRateKey: 48_000,
++                AVNumberOfChannelsKey: 1,
++                AVLinearPCMBitDepthKey: 16,
++                AVLinearPCMIsFloatKey: false,
++                AVLinearPCMIsBigEndianKey: false,
++            ]
++            let recorder = try AVAudioRecorder(url: url, settings: settings)
++            guard recorder.record(forDuration: 30) else {
++                throw NSError(domain: "VoiceRecorder", code: 1,
++                              userInfo: [NSLocalizedDescriptionKey: "録音を開始できませんでした。"])
++            }
++            self.recorder = recorder
++            isRecording = true
++            timerTask = Task { [weak self] in
++                while !Task.isCancelled {
++                    try? await Task.sleep(for: .milliseconds(100))
++                    guard let self, let recorder = self.recorder else { return }
++                    self.elapsed = max(self.elapsed, min(30, recorder.currentTime))
++                    if !recorder.isRecording {
++                        if self.elapsed > 29 { self.elapsed = 30 }
++                        self.finish()
++                        return
++                    }
++                }
++            }
++        } catch {
++            errorMessage = error.localizedDescription
++        }
++    }
++
++    func stop() {
++        guard let recorder else { return }
++        elapsed = max(elapsed, min(30, recorder.currentTime))
++        recorder.stop()
++        finish()
++    }
++
++    func reset() {
++        timerTask?.cancel()
++        recorder?.stop()
++        recorder = nil
++        isRecording = false
++        elapsed = 0
++        recordedURL = nil
++        errorMessage = nil
++        try? FileManager.default.removeItem(at: url)
++    }
++
++    private func finish() {
++        timerTask?.cancel()
++        timerTask = nil
++        recorder = nil
++        isRecording = false
++        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
++        if elapsed < 5 {
++            recordedURL = nil
++            errorMessage = "録音が短すぎます。声を判断できるよう、5秒以上、できれば文章を最後まで読んでください。"
++            try? FileManager.default.removeItem(at: url)
++        } else {
++            recordedURL = url
++        }
++    }
++}
++
++@MainActor
++private struct ReferenceRecorder: View {
++    @ObservedObject var model: TrialViewModel
++    let onRegistered: () -> Void
++    @Environment(\.dismiss) private var dismiss
++    @StateObject private var recorder = VoiceRecorder()
++
++    private let script = "こんにちは。今日は声の見本を録音しています。朝の空気は少し冷たかったですが、昼ごろには暖かくなってきました。私は普段、落ち着いた速さで話すことが多いです。休みの日には近所を散歩したり、好きな音楽を聞いたりして過ごします。これからも、聞き取りやすく自然な声で話せるように心がけます。"
++
++    var body: some View {
++        NavigationStack {
++            ScrollView {
++                VStack(alignment: .leading, spacing: 18) {
++                    Text("静かな所で、iPhoneを口から20〜30cm離してください。録音を始めたらすぐ、普段どおりの声と速さで読んでください。先頭30秒まで登録され、30秒で自動停止します。")
++                        .font(.subheadline)
++                    Text(script)
++                        .font(.title3)
++                        .lineSpacing(8)
++                        .padding(16)
++                        .frame(maxWidth: .infinity, alignment: .leading)
++                        .background(panel, in: RoundedRectangle(cornerRadius: 16))
++                    HStack {
++                        Image(systemName: recorder.isRecording ? "record.circle.fill" : "mic.circle")
++                            .foregroundStyle(recorder.isRecording ? .red : .secondary)
++                        Text(String(format: "%.1f秒", recorder.elapsed))
++                            .font(.title2.monospacedDigit().weight(.semibold))
++                        Spacer()
++                        Text("最大30秒").font(.footnote).foregroundStyle(.secondary)
++                    }
++                    if recorder.isRecording {
++                        Button { recorder.stop() } label: {
++                            Label("録音を停止", systemImage: "stop.circle.fill")
++                                .frame(maxWidth: .infinity)
++                        }
++                        .buttonStyle(.borderedProminent)
++                        .tint(.red)
++                    } else if let url = recorder.recordedURL {
++                        Button { model.play(url) } label: {
++                            Label(model.playing == url ? "試聴を停止" : "録音を試聴",
++                                  systemImage: model.playing == url ? "stop.circle" : "play.circle")
++                                .frame(maxWidth: .infinity)
++                        }
++                        .buttonStyle(.bordered)
++                        Button {
++                            model.stopPlayback()
++                            model.importReference(url) {
++                                dismiss()
++                                onRegistered()
++                            }
++                        } label: {
++                            Label("この声を登録して合成へ", systemImage: "checkmark.circle.fill")
++                                .frame(maxWidth: .infinity)
++                        }
++                        .buttonStyle(.borderedProminent)
++                        .disabled(model.busy)
++                        Button("録り直す") {
++                            model.stopPlayback()
++                            recorder.reset()
++                        }
++                        .frame(maxWidth: .infinity)
++                        .disabled(model.busy)
++                    } else {
++                        Button { Task { await recorder.start() } } label: {
++                            Label("録音を開始", systemImage: "mic.circle.fill")
++                                .frame(maxWidth: .infinity)
++                        }
++                        .buttonStyle(.borderedProminent)
++                        .disabled(model.busy)
++                    }
++                    if let activity = model.activity {
++                        HStack { ProgressView(); Text(activity) }
++                    }
++                    if let error = recorder.errorMessage {
++                        Text(error).font(.subheadline).foregroundStyle(.red)
++                    }
++                    Text("録音できるのは自分の声、または本人の許可がある声だけです。録音は外部へ送信されません。")
++                        .font(.footnote).foregroundStyle(.secondary)
++                }
++                .padding(16)
++            }
++            .background(canvas)
++            .navigationTitle("自分の声を録音")
++            .navigationBarTitleDisplayMode(.inline)
++            .toolbar {
++                ToolbarItem(placement: .cancellationAction) {
++                    Button("閉じる") {
++                        model.stopPlayback()
++                        recorder.reset()
++                        dismiss()
++                    }
++                    .disabled(model.busy)
++                }
++            }
++        }
++        .interactiveDismissDisabled(model.busy || recorder.isRecording)
++        .alert(item: $model.alert, content: trialAlert)
++    }
++}
++#endif
+diff --git a/Examples/IrodoriV5Trial/TrialViewModel.swift b/Examples/IrodoriV5Trial/TrialViewModel.swift
+index 9e02627..8c7aab5 100644
+--- a/Examples/IrodoriV5Trial/TrialViewModel.swift
++++ b/Examples/IrodoriV5Trial/TrialViewModel.swift
+@@ -66,8 +66,8 @@ final class TrialViewModel: ObservableObject {
+         let text: String
+     }
+ 
+-    static let defaultText = "今日はいい天気なので、近くの公園まで散歩に行きましょう。"
+-    static let defaultReference = "窓を開けると、気持ちのいい風が吹いてきました。"
++    static let defaultText = "今日は朝からよく晴れて、窓の外では鳥の声が聞こえています。午前九時三十分に駅前で待ち合わせて、三人で近くの公園まで歩く予定です。途中で温かいお茶を買って、木陰のベンチで少し休みませんか？午後からは風が強くなるそうなので、帰りの時間も考えておきましょう。久しぶりにゆっくり話せるのが、とても楽しみです。"
++    static let defaultReference = "窓を開けると、気持ちのいい風が吹いてきました。今日は少し早く家を出て、川沿いの道をゆっくり歩いてみます。途中で見かけた小さな花が、思ったよりきれいに咲いていました。帰ったら温かい飲み物を用意して、読みかけの本を続きから楽しみます。"
+     @Published var text = TrialViewModel.defaultText
+     @Published var style = ""
+     @Published var seed = "11"
+@@ -348,12 +348,13 @@ final class TrialViewModel: ObservableObject {
+         }
+     }
+ 
+-    func importReference(_ url: URL) {
++    func importReference(_ url: URL, onSaved: @escaping @MainActor () -> Void = {}) {
+         run("参照音声を登録中…") {
+             let (item, clipped) = try await self.engine.importReference(from: url)
+             self.reloadReferences()
+             self.select(item)
+             self.status = clipped ? "先頭30秒を参照音声として登録しました。" : "参照音声を登録しました。"
++            onSaved()
+         }
+     }
+ 
